@@ -1,0 +1,67 @@
+stages:
+  - validate
+  - build
+  - deploy
+  - trigger
+
+variables:
+  AWS_DEFAULT_REGION: "us-east-1"
+
+# Validate Terraform configuration
+validate-terraform:
+  stage: validate
+  image: hashicorp/terraform:1.5
+  script:
+    - cd terraform
+    - terraform init -backend=false
+    - terraform validate
+  only:
+    - merge_requests
+    - main
+    - lesson-10
+
+# Build Lambda packages
+build-lambda:
+  stage: build
+  image: python:3.9-slim
+  script:
+    - cd terraform/lambda
+    - zip validate.zip validate.py
+    - zip log_metrics.zip log_metrics.py
+  artifacts:
+    paths:
+      - terraform/lambda/*.zip
+    expire_in: 1 hour
+  only:
+    - main
+    - lesson-10
+
+# Deploy infrastructure
+deploy-infrastructure:
+  stage: deploy
+  image: hashicorp/terraform:1.5
+  dependencies:
+    - build-lambda
+  script:
+    - cd terraform
+    - terraform init
+    - terraform plan
+    - terraform apply -auto-approve
+  only:
+    - main
+    - lesson-10
+  when: manual
+
+# Trigger ML training pipeline
+train-model:
+  stage: trigger
+  image: amazon/aws-cli:2.13.0
+  script:
+    - |
+      aws stepfunctions start-execution \
+        --state-machine-arn "arn:aws:states:${AWS_DEFAULT_REGION}:${AWS_ACCOUNT_ID}:stateMachine:mlops-train-pipeline" \
+        --input '{"source": "gitlab-ci", "commit": "'${CI_COMMIT_SHA}'"}'
+  only:
+    - main
+    - lesson-10
+  when: manual
